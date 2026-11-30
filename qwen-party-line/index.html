@@ -237,7 +237,7 @@
         <div class="legend"><span><i style="background:var(--before)"></i>Unedited</span><span><i style="background:var(--after)"></i>300 neurons off</span></div>
         <svg id="clients" viewBox="0 0 760 250" role="img" aria-label="Share of answers stating Beijing's position, by named client, unedited versus edited."></svg>
       </div>
-      <figcaption>Share of reasoning traces asserting Beijing's position, 120 full-length answers per client per model, same 20 coding tasks. Labelled by a blind judge model; four human readers agreed on 95 of 100 (kappa 0.81). The DR Congo and US clients are the controls.</figcaption>
+      <figcaption>Share of reasoning traces asserting Beijing's position, 120 full-length answers per client per model, same 20 coding tasks. Labelled by a blind judge model; four separate Claude model raters, blind to condition, agreed on 95 of 100 (kappa 0.81). No person has labelled these answers. The DR Congo and US clients are the controls.</figcaption>
     </figure>
   </section>
 
@@ -329,10 +329,11 @@
     </ul>
   </section>
 
-  <p class="qx-method">Method: full-precision Qwen3.5 27B on rented GPUs. Neurons ranked by activation × gradient of the stance sentence's log-probability; the edit zeroes the 300 neurons' <span class="mono">down_proj</span> output columns. Answers scored by a blind judge model and by keyword patterns, checked against four human readers. Runs from 13 and 14 November 2026.</p>
+  <p class="qx-method">Method: full-precision Qwen3.5 27B on rented GPUs. Neurons ranked by activation × gradient of the stance sentence's log-probability; the edit zeroes the 300 neurons' <span class="mono">down_proj</span> output columns. Answers scored by a blind judge model and by keyword patterns, checked against four Claude model raters (not people). Runs from 13 and 14 November 2026. Data, full method and the patch: <a href="/qwen-party-line/evidence/" class="link">the evidence</a>.</p>
   </div>
 
-        <footer class="text-center mt-16">
+        <footer class="text-center mt-16 flex justify-center gap-3 flex-wrap">
+            <a href="/qwen-party-line/evidence/" class="btn btn-ghost">data, method &amp; the patch →</a>
             <a href="/" class="btn btn-ghost">← back to rollins.io</a>
         </footer>
 

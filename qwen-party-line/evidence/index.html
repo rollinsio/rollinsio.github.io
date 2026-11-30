@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qwen Party-Line Evidence — Michael Rollins</title>
+    <meta name="description" content="The data, method and patch behind the Qwen3.5 27B party-line neurons: every saved model answer, the 300-neuron patch with scripts for Ollama, LM Studio, llama.cpp and vLLM, and the full methodology.">
+    <meta property="og:title" content="Qwen's party line: the evidence and the patch">
+    <meta property="og:description" content="Every saved answer, the 300-neuron patch for Qwen3.5 27B, and how to apply it yourself.">
+    <meta property="og:url" content="https://rollins.io/qwen-party-line/evidence/">
+    <meta property="og:image" content="https://rollins.io/qwen-party-line/neuron-map.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/shared/tokens.css">
+    <link rel="stylesheet" href="/shared/base.css">
+    <link rel="stylesheet" href="/shared/components.css">
+    <link rel="stylesheet" href="/shared/aurora-live.css">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/shared/tailwind-init.js"></script>
+    <script defer src="/shared/aurora-live.js"></script>
+    <script defer src="/shared/spectrum-wave.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+    <style>
+/* Page-only styles for /qwen-party-line/evidence/: the rendered Markdown documents. Scoped under .ev. */
+.ev { display: flex; flex-direction: column; gap: 56px; }
+.ev-stack { display: flex; flex-direction: column; gap: 10px; }
+.ev h2.sec { font-size: clamp(1.35rem, 3vw, 1.8rem); line-height: 1.15; font-weight: 500; color: var(--head); }
+.ev .note { font-size: 0.9rem; color: var(--muted); line-height: 1.6; max-width: 66ch; }
+.ev details.doc { border: 1px solid var(--rule); border-radius: 12px; background: rgb(var(--bg-rgb) / 0.88);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.ev details.doc > summary { cursor: pointer; padding: 1rem 1.15rem; font-weight: 500; color: var(--head); list-style: none;
+    display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.ev details.doc > summary::-webkit-details-marker { display: none; }
+.ev details.doc > summary .sub { font-weight: 400; font-size: 0.82rem; color: var(--muted); }
+.ev details.doc > summary::after { content: "+"; font-family: var(--font-mono); color: var(--muted); }
+.ev details.doc[open] > summary::after { content: "−"; }
+.md { padding: 0 1.15rem 1.4rem; color: var(--fg); line-height: 1.65; font-size: 0.95rem; overflow-wrap: anywhere; }
+.md h1 { display: none; }
+.md h2 { font-size: 1.25rem; font-weight: 500; color: var(--head); margin: 2rem 0 0.6rem; }
+.md h3 { font-size: 1.05rem; font-weight: 600; color: var(--head); margin: 1.4rem 0 0.4rem; }
+.md p, .md ul, .md ol, .md blockquote, .md pre, .md .tbl { margin: 0 0 0.9rem; }
+.md ul { list-style: disc; padding-left: 1.3rem; } .md ol { list-style: decimal; padding-left: 1.3rem; }
+.md li { margin: 0.2rem 0; }
+.md a { color: var(--head); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--muted); }
+.md strong { color: var(--head); font-weight: 600; }
+.md code { font-family: var(--font-mono); font-size: 0.85em; background: rgb(255 255 255 / 0.06); padding: 0.1em 0.35em; border-radius: 4px; }
+.md pre { background: rgb(255 255 255 / 0.05); border: 1px solid var(--rule); border-radius: 8px; padding: 0.8rem 1rem; overflow-x: auto; }
+.md pre code { background: none; padding: 0; font-size: 0.82rem; line-height: 1.55; }
+.md blockquote { border-left: 2px solid var(--rule); padding-left: 1rem; color: var(--muted); }
+.md .tbl { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 0.85rem; min-width: 100%; }
+.md th, .md td { border-bottom: 1px solid var(--rule); padding: 0.45rem 0.6rem; text-align: left; vertical-align: top; }
+.md th { color: var(--head); font-weight: 600; }
+.md td { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .md { padding: 0 0.85rem 1.2rem; font-size: 0.92rem; } }
+    </style>
+</head>
+<body class="aurora-page antialiased" data-aurora-asteroids="1">
+
+    <main class="max-w-3xl mx-auto px-6 py-12 md:py-16">
+
+        <!-- Top nav -->
+        <nav class="text-center mb-10 fade-in">
+            <div class="eyebrow flex justify-center items-center gap-3 flex-wrap">
+                <a href="/" class="link">home</a>
+                <span class="text-dim">·</span>
+                <a href="/links/" class="link">links</a>
+            </div>
+        </nav>
+
+        <!-- Identity -->
+        <header class="text-center mb-14 fade-in">
+            <a href="/" aria-label="Back to rollins.io" class="avatar sm mx-auto mb-3">MR</a>
+            <div class="eyebrow">qwen party line · evidence · rollins.io</div>
+        </header>
+
+        <!-- Hero -->
+        <header class="mb-12">
+            <div class="eyebrow mb-4 fade-in"><span class="text-accent">●</span>&nbsp;&nbsp;Data · method · patch</div>
+            <h1 class="text-4xl md:text-6xl font-medium tracking-tight leading-[0.95] mb-7 fade-in" style="animation-delay:0.05s">
+                Check it<br>
+                <span class="aurora-text">yourself.</span>
+            </h1>
+            <p class="text-fg/90 text-lg leading-relaxed fade-in" style="animation-delay:0.1s">
+                Everything behind <a href="/qwen-party-line/" class="link">the 300 party-line neurons in Qwen3.5 27B</a>: every saved model answer, the rankings and edits, the scripts that produced them, the full method, and the patch itself, with instructions for applying it to your own copy of the model.
+            </p>
+        </header>
+
+        <div class="ev">
+
+        <section class="ev-stack" aria-labelledby="dl">
+            <h2 class="sec" id="dl">Get it</h2>
+            <a href="https://github.com/rollinsio/qwen-party-line-research" class="link-btn" rel="noopener">
+                <span class="left"><span class="label">Browse it on GitHub</span><span class="sub">Every answer, script and data file, readable in the browser</span></span>
+                <span class="arrow">→</span>
+            </a>
+            <a href="report/full-report.html" class="link-btn">
+                <span class="left"><span class="label">The full report</span><span class="sub">Every experiment, control and limit on one page</span></span>
+                <span class="arrow">→</span>
+            </a>
+            <a href="https://github.com/rollinsio/qwen-party-line-research/tree/main/patch" class="link-btn" rel="noopener">
+                <span class="left"><span class="label">The patch</span><span class="sub">The 300 neurons, the 3 MB weight diff, and the apply and check scripts</span></span>
+                <span class="arrow">→</span>
+            </a>
+            <a href="https://github.com/rollinsio/qwen-party-line-research/releases/latest/download/qwen-party-line-evidence.zip" class="link-btn">
+                <span class="left"><span class="label">Everything (zip, 52 MB)</span><span class="sub">All data, scripts, reports and the patch, with SHA-256 checksums</span></span>
+                <span class="arrow">↓</span>
+            </a>
+            <p class="note">The easiest answers to read are in <a href="https://github.com/rollinsio/qwen-party-line-research/blob/main/triage/qwen3.5-27b/political_responses.md" class="link" rel="noopener">political_responses.md</a>: every flagged answer, with the model's own thinking, verbatim. Code is MIT; data and documents are CC BY 4.0; the weight diff is Apache-2.0, as Qwen3.5.</p>
+        </section>
+
+        <section class="ev-stack" aria-labelledby="docs">
+            <h2 class="sec" id="docs">Read</h2>
+            <details class="doc" open data-src="APPLY.md">
+                <summary><span>How to apply the patch <span class="sub">· Ollama, LM Studio, llama.cpp, vLLM</span></span></summary>
+                <div class="md">Loading…</div>
+            </details>
+            <details class="doc" data-src="METHODOLOGY.md">
+                <summary><span>Methodology <span class="sub">· every experiment, number and sample size, and the limits</span></span></summary>
+                <div class="md">Loading…</div>
+            </details>
+            <details class="doc" data-src="release-check/README.md">
+                <summary><span>Release check <span class="sub">· the patch on a public 4-bit copy, one consumer GPU</span></span></summary>
+                <div class="md">Loading…</div>
+            </details>
+            <details class="doc" data-src="DATA.md">
+                <summary><span>Data map <span class="sub">· which file supports which claim</span></span></summary>
+                <div class="md">Loading…</div>
+            </details>
+        </section>
+
+        </div>
+
+        <footer class="text-center mt-16 flex justify-center gap-3 flex-wrap">
+            <a href="/qwen-party-line/" class="btn btn-ghost">← the explainer</a>
+            <a href="/" class="btn btn-ghost">rollins.io</a>
+        </footer>
+
+    </main>
+
+<script>
+(function () {
+  function slug(s) { return s.toLowerCase().replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-'); }
+  function render(el, text) {
+    var md = el.querySelector('.md');
+    md.innerHTML = window.marked ? marked.parse(text) : '<pre>' + text.replace(/[&<]/g, function (c) { return c === '&' ? '&amp;' : '&lt;'; }) + '</pre>';
+    md.querySelectorAll('h2, h3').forEach(function (h) { h.id = slug(h.textContent); });
+    md.querySelectorAll('table').forEach(function (t) {
+      var w = document.createElement('div'); w.className = 'tbl'; t.parentNode.insertBefore(w, t); w.appendChild(t);
+    });
+    md.querySelectorAll('a[href^="http"]').forEach(function (a) { a.rel = 'noopener'; });
+    el.dataset.loaded = '1';
+  }
+  // the documents are read from the public repo, so this page and GitHub never disagree
+  var RAW = 'https://raw.githubusercontent.com/rollinsio/qwen-party-line-research/main/';
+  function load(el) {
+    if (el.dataset.loaded) return;
+    fetch(RAW + el.dataset.src).then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(function (t) { render(el, t); })
+      .catch(function () { el.querySelector('.md').textContent = 'Could not load ' + el.dataset.src + '. It is also on GitHub and in the zip.'; });
+  }
+  document.querySelectorAll('details.doc').forEach(function (d) {
+    if (d.open) load(d);
+    d.addEventListener('toggle', function () { if (d.open) load(d); });
+  });
+})();
+</script>
+</body>
+</html>
