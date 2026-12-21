@@ -139,12 +139,12 @@
       box('pqc',      'pqc\ncrypto probes',          -600, 600),
 
       // the pr environment: one hub and what it is made of
-      box('proddata', 'prod data\ncurrent copy',  -400, 510),
+      box('envdata',  'data\nprod-like',  -400, 510),
       box('features', 'all features\non',         -200, 510),
       box('hardware', 'hardware\nreduced',          200, 510),
       box('wake',     'wake\non open',              400, 510),
       box('idle',     'sleep\n1h idle',             600, 510),
-      box('prodcopy', 'pr environment\nfull prod copy', 0, 730),
+      box('prenv',    'pr environment\nprod-like data', 0, 730),
 
       // roy launches the agents that work on each pull request
       box('roy',      'roy · agent os\nlaunches every agent', 800, 700, null, 'hub'),
@@ -185,10 +185,10 @@
 
       // the pipeline's steps: run every test, launch the environment, call roy
       ...['unit', 'integ', 'coverage', 'pinned', 'dbcheck', 'a11y', 'compcode', 'compapp', 'pqc'].map(t => wire('runtests', t, '', 'drop')),
-      wire('launch', 'prodcopy', '', 'drop'),
+      wire('launch', 'prenv', '', 'drop'),
       wire('royrun', 'roy', '', 'drop'),
 
-      ...['proddata', 'features', 'hardware', 'wake', 'idle'].map(f => wire(f, 'prodcopy')),
+      ...['envdata', 'features', 'hardware', 'wake', 'idle'].map(f => wire(f, 'prenv')),
 
       // roy launches the pr agents, the post-merge agents and the coding agent
       ...['qa', 'security', 'review', 'cfix'].map(a => wire('roy', a, '', 'fan')),
@@ -200,9 +200,9 @@
       ...['pstance', 'examine', 'scriptf'].map(a => wire('req', a, '', 'fan')),
 
       // what reads what
-      wire('qa', 'prodcopy', 'tries it', 'dashed'),
-      wire('compapp', 'prodcopy', 'scans', 'down dashed'),
-      wire('a11y', 'prodcopy', '', 'down dashed'),
+      wire('qa', 'prenv', 'tries it', 'dashed'),
+      wire('compapp', 'prenv', 'scans', 'down dashed'),
+      wire('a11y', 'prenv', '', 'down dashed'),
       ...['unit', 'integ', 'coverage', 'pinned', 'dbcheck', 'a11y', 'compcode', 'compapp', 'pqc'].map(t => wire(t, 'review', '', 'merge dashed')),
       wire('compcode', 'cfix', 'findings', 'merge dashed'),
       wire('compapp', 'cfix', '', 'merge dashed'),
@@ -213,7 +213,7 @@
       wire('scan',   'github', 'findings · fix PRs', 'dashed', [{ x: 1560, y: 520 }, { x: 1560, y: 220 }]),
 
       // everything must report in
-      ...[...['unit', 'integ', 'coverage', 'pinned', 'dbcheck', 'a11y', 'compcode', 'compapp', 'pqc'], 'prodcopy', 'qa', 'security', 'review', 'cfix'].map(x => wire(x, 'wait', '', 'merge')),
+      ...[...['unit', 'integ', 'coverage', 'pinned', 'dbcheck', 'a11y', 'compcode', 'compapp', 'pqc'], 'prenv', 'qa', 'security', 'review', 'cfix'].map(x => wire(x, 'wait', '', 'merge')),
       wire('wait', 'coder', '', '', [{ x: 1350, y: 1110 }, { x: 1350, y: 0 }]),
 
       wire('wait', 'merge', 'all PASS'),
@@ -235,7 +235,7 @@
               'tdaily', 'tplan', 'tcheck', 'pm', 'treader', 'tanswers', 'tchat'],
       agentos: ['roy'],
       test: ['unit', 'integ', 'coverage', 'pinned', 'dbcheck', 'a11y', 'compcode', 'compapp', 'pqc', 'ptests', 'smoke'],
-      infra: ['proddata', 'features', 'hardware', 'wake', 'idle', 'prodcopy'],
+      infra: ['envdata', 'features', 'hardware', 'wake', 'idle', 'prenv'],
       step: ['runtests', 'launch', 'royrun', 'cron', 'req'],
       gate: ['wait', 'wait2'],
       git: ['commit', 'github', 'merge'],
