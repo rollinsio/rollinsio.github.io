@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Roy architecture — Wire Diagram</title>
+  <title>Software Factory — Every Wire</title>
+  <meta name="claude:search" content="An interactive wire diagram of a software factory: an agent takes a task from the project tracker, writes code and pushes, a CI pipeline runs tests, launches a PR environment and has an agent operating system start review, security and compliance agents, then merge, post-merge checks and automatic deploy. Boxes can be dragged, grouped, connected and relabelled. Dark monospace look with emoji icons per kind of box, like a hand-drawn system architecture or CI/CD flowchart.">
   <!-- integrity: the browser refuses to run the file if unpkg ever serves different bytes. To upgrade, change the
        version and recompute: curl -sL <url> | openssl dgst -sha384 -binary | base64 -->
   <script src="https://unpkg.com/cytoscape@3.35.1/dist/cytoscape.min.js"
@@ -50,7 +51,7 @@
 </head>
 <body>
   <div id="header">
-    <h1>roy architecture</h1>
+    <h1>software factory · every wire</h1>
     <button class="btn" onclick="addNode('box')" title="B">+ box</button>
     <button class="btn" onclick="addNode('note')" title="N">+ note</button>
     <button class="btn" onclick="groupSelected()" title="G">group</button>
@@ -96,163 +97,150 @@
     }
 
     const ORIGINAL = [
-      // ── Who reaches Roy ──
-      group('engineer', "engineer's computer"),
-      box('claude',   'claude code\nown subscription',            -1170,   0, 'engineer'),
-      box('roymcp',   'roy-keys · roy-messages\nstdio mcp servers', -1300, 115, 'engineer'),
-      box('hooks',    'session hooks\nstatus to your slack',      -1040, 115, 'engineer'),
-      box('door',     'roy-bastion\nsession door',                -1170, 230, 'engineer'),
-      note('doornote', 'keys never leave roy:\n15-minute door tokens ──▶', -1295, 330),
+      box('coder',  'coding agent\nwrites the code', 0, 0),
 
-      group('devices', "user's devices"),
-      box('android',  'android app\ncompose',              -345,   0, 'devices'),
-      box('ios',      'ios app\ncompose + swift',          -115,   0, 'devices'),
-      box('desktop',  'desktop app\ncompose jvm',           115,   0, 'devices'),
-      box('webui',    'web app\napp.royagents.com',         345,   0, 'devices'),
-      box('phonebas', 'phone bastion\ncalendar, contacts', -345, 115, 'devices'),
-      box('deskbas',  'own bastion\nloopback, holds agents', 115, 115, 'devices'),
-      box('pages',    'agent app pages\n*.pages sandbox',   345, 115, 'devices'),
+      // the plan: the coding agent takes its task from the project's tracker and reports back
+      box('tracker',   'launchpad tracker\nplan · tasks · done checks', -700, 0),
+      note('door', "through roy's session door:\nthe agent never holds the key", -700, 80),
+      wire('tracker', 'coder', 'next task + its done check', 'pair'),
+      wire('coder', 'tracker', 'take · status · decisions', 'pair dashed'),
 
-      group('callers', 'outside callers'),
-      box('slack',     "slack\nuser's own app",        950,   0, 'callers'),
-      box('whatsapp',  'whatsapp\nvia zernio',        1160,   0, 'callers'),
-      box('ghactions', 'github actions\nci door, oidc', 950, 115, 'callers'),
-      box('callersrv', 'product server\ncaller door', 1160, 115, 'callers'),
+      // the tracker's own agents keep it current: two staggered rows above it
+      box('tdaily',   'tracker-daily\nnotes · prs · issues', -1540, -330),
+      box('tplan',    'tracker-plan\nthe weekly meeting',    -1320, -330),
+      box('tcheck',   'tracker-check\nslips · alerts',       -1100, -330),
+      box('pm',       'project-manager\nnudges on slack',     -880, -330),
+      box('treader',  'tracker-reader\nslack → intake',      -1430, -230),
+      box('tanswers', 'tracker-answers\nslack bot',          -1210, -230),
+      box('tchat',    'tracker-chat\nanswers questions',      -990, -230),
+      box('collector', 'collector\ncost · velocity',          -770, -230),
+      ...['tdaily', 'tplan', 'tcheck', 'pm', 'treader', 'tanswers', 'tchat', 'collector'].map(a => wire(a, 'tracker', '', 'merge')),
 
-      // ── AWS, env next ──
-      group('aws', 'aws · next'),
-      box('alb',  'public alb\napi. relay. control. broker.', 0, 380, 'aws', 'hub', 320),
-      note('albnote', 'every bastion, hosted or own,\ncomes in at relay. control. broker.', -560, 470, 'aws'),
-      box('cdn',  'cloudfront + s3\napp. *.pages. *.view.',   480, 540, 'aws'),
+      box('commit', 'commit & push\npr branch',      0, 110),
+      box('mcr',    'merge-conflict\nresolver agent', 380, 110),
+      wire('commit', 'mcr', 'conflict with main', 'pair dashed'),
+      wire('mcr', 'commit', 'resolved', 'pair'),
+      box('github', 'github\npush event',            0, 220),
+      group('ci', 'ci pipeline · github actions', null, 'hub'),
+      box('runtests', 'tests\nevery type, one job each', -1000, 340, 'ci', '', 900),
+      box('launch',   'launch\npr environment',             0, 340, 'ci'),
+      box('royrun',   'roy/run\nstart the agents',         800, 340, 'ci'),
+      note('cancel', 'a re-push cancels in-flight runs ──▶\nand re-runs the whole pipeline', -330, 225),
 
-      group('harp', 'hostedarp', 'aws'),
-      box('keycloak',  'keycloak\nauth.royagents.com', -900, 700, 'harp'),
-      box('hostedarp', 'hostedarp\nharp.royagents.com',              -900, 830, 'harp'),
+      // tests: two staggered rows, so every wire drops between boxes
+      box('unit',     'unit tests\npure modules',   -1300, 510),
+      box('integ',    'integration\nstand-ins',     -1100, 510),
+      box('coverage', 'coverage\nratchet',           -900, 510),
+      box('pinned',   'pinned bugs\nexpected fail',  -700, 510),
+      box('dbcheck',  'database checks\nmigrations · schema', -1400, 600),
+      box('a11y',     'a11y tests\nwcag 2.1 aa',    -1200, 600),
+      box('compcode', 'compliance check\nasvs code scan', -1000, 600),
+      box('compapp',  'compliance check\nzap + axe',       -800, 600),
+      box('pqc',      'pqc\ncrypto probes',          -600, 600),
 
-      group('ecs', 'ecs fargate · 9 services', 'aws'),
-      box('operator',   "operator\napp's api :9000",          0,   700, 'ecs'),
-      box('admin',      'admin\nconsole api',                300,  700, 'ecs'),
-      box('invites',    'invites\ncodes, preferences',      -470,  830, 'ecs'),
-      box('granter',    'granter\nsign-up role',            -250,  830, 'ecs'),
-      box('cp',         "control plane\nusers' sites · arp",    0,  830, 'ecs', 'hub', 240),
-      note('cpnote',    '◀── every app call (/s/<site>) and agent call:\n    arp check, gate, call log · a process per user', 480, 830, 'ecs'),
-      box('supervisor', 'supervisor\nwakes, parks bastions', -420,  960, 'ecs'),
-      box('relay',      'relay\nholds calls, long-poll',      0,   960, 'ecs', 'hub', 260),
-      note('relaynote', "◀── bodies sealed to the bastion's key: relay\n    and control plane carry bytes they can't read", 480, 960, 'ecs'),
-      group('platform', 'platform bastions', 'ecs'),
-      box('gateway',    'gateway\nmodels · channels · ci',   820, 1130, 'platform'),
-      box('secrets',    'secrets part\norg keys',           1060, 1130, 'platform'),
+      // the pr environment: one hub and what it is made of
+      box('proddata', 'prod data\ncurrent copy',  -400, 510),
+      box('features', 'all features\non',         -200, 510),
+      box('hardware', 'hardware\nreduced',          200, 510),
+      box('wake',     'wake\non open',              400, 510),
+      box('idle',     'sleep\n1h idle',             600, 510),
+      box('prodcopy', 'pr environment\nfull prod copy', 0, 730),
 
-      group('data', 'data', 'aws'),
-      box('rds',     'postgres 18\nsix databases',       1390, 700, 'data'),
-      box('valkey',  'valkey\nshared state',             1650, 700, 'data'),
-      box('s3',      's3\nsealed state, copies',         1390, 830, 'data'),
-      box('kms',     'kms\nplatform + site keys',        1650, 830, 'data'),
-      box('sm',      'secrets manager\nroy/next/*',      1390, 960, 'data'),
-      box('dynamo',  'dynamodb\nkey notices',            1650, 960, 'data'),
+      // roy launches the agents that work on each pull request
+      box('roy',      'roy · agent os\nlaunches every agent', 800, 700, null, 'hub'),
+      box('qa',       'qa agent\ntries the preview',  300, 870),
+      box('security', 'security agent\nproven fixes', 500, 870),
+      box('review',   'review agent\nreads the pr',   700, 870),
+      box('cfix',     'compliance-fix\nagent',        600, 995),
 
-      box('push', 'fcm · apns\nsilent wake', -1250, 960),
-      note('pushnote', "wakes the android app's\nbastion; ios has none", -1250, 1050),
+      // on a schedule, and on request
+      box('cron',     'weekly schedule\nmondays 06:17',      1800, 340),
+      box('scan',     'scan agent\nbugs · vulns · dead code', 1700, 520),
+      box('estate',   'estate-refresh\nonboarding site',    1950, 520),
+      box('req',      'on request\na person or a session',  1800, 700),
+      box('pstance',  'public-stance\npublic repos',        1580, 870),
+      box('examine',  'examine\na report per repo',         1800, 870),
+      box('scriptf',  'script-finder\nscripts to read aloud', 2030, 870),
 
-      // ── Novita, outside AWS ──
-      group('novita', 'novita'),
-      box('hosted',  'hosted bastion\none per account',          0, 1360, 'novita'),
-      box('harness', 'harness session vm\nclaude code workhorse', -420, 1360, 'novita'),
-      group('inside', 'inside every bastion', 'novita'),
-      box('loop',      'agent loop\nmodel loop + sdk',     -250, 1490, 'inside'),
-      box('resources', 'resources\nfolders, queues, gmail',   0, 1490, 'inside'),
-      box('sandbox',   'sandbox\npython + ts jail',         250, 1490, 'inside'),
-      box('mcp',       'mcp servers\njailed',              -125, 1605, 'inside'),
-      box('browser',   'browser\nheadless chromium',        125, 1605, 'inside'),
-      note('bastionnote', '◀── no bastion takes an incoming connection:\n    each long-polls relay. through the alb', 640, 1560),
+      box('wait', 'WAIT FOR ALL\nchecks + agents', 0, 1110),
+      note('failnote', 'any FAIL:', 680, 1088),
+      note('fixnote', 'same coding agent fixes it\nand pushes again', 680, 1162),
 
-      group('outside', 'outside'),
-      box('search', 'web search\nbrave, tavily',         560, 1400, 'outside'),
-      box('llm',    'model providers\nnovita, anthropic', 820, 1400, 'outside'),
-      box('cf',     'cloudflare\ntoken mint',           1100, 1400, 'outside'),
-      box('github', 'github\napp tokens',               1300, 1400, 'outside'),
+      // after merge
+      box('merge',  'merge to main', 0, 1240),
+      box('psec',   'merge-review agent\nsecurity · a11y, hourly', -180, 1370),
+      box('ptests', 'more tests\npost-merge',  180, 1370),
+      box('wait2',  'WAIT FOR ALL\nchecks in',   0, 1520),
+      box('deploy', 'deploy\nautomatic',          0, 1630),
+      box('smoke',  'smoke test\none real call',  0, 1730),
 
-      // ── Deploy: a push to main, through deploy.yml, to next ──
-      group('deploy', 'deploy · github actions', null, 'hub'),
-      box('pushmain', 'push to main\ndeploy.yml',            -1800,    0, 'deploy'),
-      box('build',    'build images\narm64 → ghcr',          -1800,  115, 'deploy'),
-      box('waitci',   'WAIT FOR ALL\npush checks green',     -1800,  230, 'deploy'),
-      box('harpinfra','hostedarp + keycloak\nharp.sh infra',  -1800,  345, 'deploy'),
-      box('ecrcopy',  'copy to ecr\nby digest',              -1800,  460, 'deploy'),
-      box('plan',     'terraform plan\nenvs/next',           -1800,  575, 'deploy'),
-      box('plangate', 'PLAN GATE\ngate.py judges it',        -1800,  690, 'deploy'),
-      box('apply',    'apply\nthe saved plan',               -1800,  805, 'deploy'),
-      box('oneshots', 'one-shots\nrealm, db, bootstrap',     -1800,  920, 'deploy'),
-      box('roll',     'roll ecs\nnewest revisions',          -1800, 1035, 'deploy'),
-      box('smoke',    'smoke\ntls floor, routes',            -1800, 1150, 'deploy'),
-      note('newest',  'a newer commit\'s deploy\nstops this one ──▶', -2140, 230),
-      note('byhand',  'four roots go by hand: bootstrap,\naccount, rotation, secrets ──▶', -2200, 805),
-      note('webnote', 'webapp/ ships apart: webapp.yml\npublishes it to s3 + cloudfront', -1800, 1270),
+      // after deploy; the product video is made once the release is out
+      box('opshealth', 'ops-health agent\nhealth · alarms',     -320, 1880),
+      box('incident',  'incident agent\nexplains a failure',       0, 1880),
+      box('video',     'product-video agent\nnarrated user video', 340, 1880),
 
-      // wires: who reaches roy
-      wire('claude', 'roymcp', 'stdio', 'fan'),
-      wire('claude', 'hooks', 'hooks', 'fan'),
-      wire('roymcp', 'door', '', 'merge'),
-      wire('hooks', 'door', '', 'merge'),
-      wire('android', 'phonebas'),
-      wire('desktop', 'deskbas', 'spawns'),
-      wire('webui', 'pages', 'frame'),
-      wire('devices', 'keycloak', 'sign in · pkce', 'fan'),
-      wire('devices', 'alb', 'https · polls', 'fan'),
-      wire('devices', 'cdn', 'loads web app', 'fan'),
-      wire('door', 'alb', 'signed links', '', [{ x: -1170, y: 380 }]),
-      wire('callers', 'alb', 'webhooks · ci jobs', 'merge'),
+      wire('coder', 'commit'),
+      wire('commit', 'github'),
+      wire('github', 'ci', 'triggers', 'into'),
 
-      // the front door and the request path
-      wire('alb', 'operator', 'api. /*', 'fan'),
-      wire('alb', 'admin', '/api/admin', 'fan'),
-      wire('alb', 'gateway', '/slack /whatsapp /ci', 'fan'),
-      wire('operator', 'cp'),
-      wire('operator', 'invites', 'redeem', 'fan'),
-      wire('operator', 'granter', 'grant', 'fan'),
-      wire('harp', 'ecs', 'tokens · identities', 'right dashed plain'),
-      wire('cp', 'relay', 'signed calls'),
-      wire('relay', 'supervisor', 'wake', 'straight'),
-      wire('relay', 'hosted', 'held calls', 'merge'),
-      wire('relay', 'platform', 'held calls'),
-      wire('supervisor', 'hosted', 'start · park', 'merge'),
-      wire('supervisor', 'harness', 'harness vms'),
-      wire('supervisor', 'push', '', 'straight'),
-      wire('hosted', 'inside', 'runs'),
-      wire('hosted', 'cp', 'agent calls', '', [{ x: 240, y: 1360 }, { x: 240, y: 830 }]),
-      wire('ecs', 'data', 'sql · store · keys', 'right'),
-      wire('gateway', 'search'),
-      wire('gateway', 'llm', 'inference'),
-      wire('secrets', 'cf'),
-      wire('secrets', 'github'),
+      // the pipeline's steps: run every test, launch the environment, call roy
+      ...['unit', 'integ', 'coverage', 'pinned', 'dbcheck', 'a11y', 'compcode', 'compapp', 'pqc'].map(t => wire('runtests', t, '', 'drop')),
+      wire('launch', 'prodcopy', '', 'drop'),
+      wire('royrun', 'roy', '', 'drop'),
 
-      // the deploy
-      wire('pushmain', 'build'),
-      wire('build', 'waitci'),
-      wire('waitci', 'harpinfra', 'all PASS'),
-      wire('harpinfra', 'ecrcopy'),
-      wire('ecrcopy', 'plan'),
-      wire('plan', 'plangate'),
-      wire('plangate', 'apply', 'PASS'),
-      wire('apply', 'oneshots'),
-      wire('oneshots', 'roll'),
-      wire('roll', 'smoke'),
-      wire('deploy', 'aws', 'deploys', 'right'),
+      ...['proddata', 'features', 'hardware', 'wake', 'idle'].map(f => wire(f, 'prodcopy')),
+
+      // roy launches the pr agents, the post-merge agents and the coding agent
+      ...['qa', 'security', 'review', 'cfix'].map(a => wire('roy', a, '', 'fan')),
+      wire('roy', 'psec', 'launches', '', [{ x: 800, y: 1325 }, { x: -180, y: 1325 }]),
+      wire('roy', 'coder', 'launches', 'dashed', [{ x: 1250, y: 700 }, { x: 1250, y: -90 }, { x: 0, y: -90 }]),
+
+      // the schedule and requests, each through roy/run
+      ...['scan', 'estate'].map(a => wire('cron', a, '', 'fan')),
+      ...['pstance', 'examine', 'scriptf'].map(a => wire('req', a, '', 'fan')),
+
+      // what reads what
+      wire('qa', 'prodcopy', 'tries it', 'dashed'),
+      wire('compapp', 'prodcopy', 'scans', 'down dashed'),
+      wire('a11y', 'prodcopy', '', 'down dashed'),
+      ...['unit', 'integ', 'coverage', 'pinned', 'dbcheck', 'a11y', 'compcode', 'compapp', 'pqc'].map(t => wire(t, 'review', '', 'merge dashed')),
+      wire('compcode', 'cfix', 'findings', 'merge dashed'),
+      wire('compapp', 'cfix', '', 'merge dashed'),
+
+      // fixes and reviews come back as pull requests and comments
+      wire('review', 'github', 'fix PRs', 'dashed', [{ x: 700, y: 822 }, { x: 1150, y: 822 }, { x: 1150, y: 220 }]),
+      wire('cfix',   'github', '',        'dashed', [{ x: 1150, y: 995 }, { x: 1150, y: 220 }]),
+      wire('scan',   'github', 'findings · fix PRs', 'dashed', [{ x: 1560, y: 520 }, { x: 1560, y: 220 }]),
+
+      // everything must report in
+      ...[...['unit', 'integ', 'coverage', 'pinned', 'dbcheck', 'a11y', 'compcode', 'compapp', 'pqc'], 'prodcopy', 'qa', 'security', 'review', 'cfix'].map(x => wire(x, 'wait', '', 'merge')),
+      wire('wait', 'coder', '', '', [{ x: 1350, y: 1110 }, { x: 1350, y: 0 }]),
+
+      wire('wait', 'merge', 'all PASS'),
+      ...['psec', 'ptests'].map(x => wire('merge', x, '', 'fan')),
+      ...['psec', 'ptests'].map(x => wire(x, 'wait2', '', 'merge')),
+      wire('wait2', 'deploy', 'all PASS'),
+      wire('deploy', 'smoke'),
+      wire('smoke', 'opshealth', '', 'fan'),
+      wire('smoke', 'incident', 'on failure', 'fan dashed'),
+      wire('smoke', 'video', 'released', 'fan'),
+      // the smoke test is the end of the task's done check: then the agent marks it done
+      wire('smoke', 'tracker', 'done --result', '', [{ x: -1700, y: 1730 }, { x: -1700, y: 0 }]),
     ];
 
     // Which kind of thing each box is (see ROLES): its icon and text colour.
     const ROLE_OF = {
-      app: ['android', 'ios', 'desktop', 'webui', 'pages'],
-      agentos: ['phonebas', 'deskbas', 'roymcp', 'hooks', 'door', 'operator', 'admin', 'invites', 'granter', 'cp',
-                'supervisor', 'relay', 'gateway', 'secrets', 'hosted', 'resources', 'sandbox', 'mcp', 'browser'],
-      agent: ['claude', 'harness', 'loop'],
-      infra: ['alb', 'cdn', 'keycloak', 'hostedarp', 'rds', 'valkey', 's3', 'kms', 'sm', 'dynamo'],
-      outside: ['slack', 'whatsapp', 'callersrv', 'push', 'search', 'llm', 'cf', 'github'],
-      git: ['ghactions', 'pushmain'],
-      gate: ['waitci', 'plangate'],
-      step: ['build', 'ecrcopy', 'harpinfra', 'plan', 'oneshots'],
-      ship: ['apply', 'roll'],
-      test: ['smoke'],
+      agent: ['coder', 'mcr', 'qa', 'security', 'review', 'cfix', 'scan', 'estate', 'pstance', 'examine', 'scriptf',
+              'psec', 'opshealth', 'incident', 'video',
+              'tdaily', 'tplan', 'tcheck', 'pm', 'treader', 'tanswers', 'tchat'],
+      agentos: ['roy'],
+      test: ['unit', 'integ', 'coverage', 'pinned', 'dbcheck', 'a11y', 'compcode', 'compapp', 'pqc', 'ptests', 'smoke'],
+      infra: ['proddata', 'features', 'hardware', 'wake', 'idle', 'prodcopy'],
+      step: ['runtests', 'launch', 'royrun', 'cron', 'req'],
+      gate: ['wait', 'wait2'],
+      git: ['commit', 'github', 'merge'],
+      ship: ['deploy'],
+      plan: ['tracker', 'collector'],
     };
 
     // ── Look ────────────────────────────────────────────────────────────
@@ -270,8 +258,6 @@
       git:     { icon: '🔀', color: '#94a3b8', name: 'code and git' },
       ship:    { icon: '🚀', color: '#fdba74', name: 'deploy' },
       plan:    { icon: '📋', color: '#5eead4', name: 'project manager' },
-      app:     { icon: '📱', color: '#bef264', name: 'user app or device' },
-      outside: { icon: '🌐', color: '#fca5a5', name: 'outside service' },
     };
     const ROLE_NAMES = Object.keys(ROLES);
     function roleOf(n) { return ROLE_NAMES.find(r => n.hasClass(r)) || null; }
