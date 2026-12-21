@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Roy architecture — Wire Diagram</title>
+  <!-- integrity: the browser refuses to run the file if unpkg ever serves different bytes. To upgrade, change the
+       version and recompute: curl -sL <url> | openssl dgst -sha384 -binary | base64 -->
+  <script src="https://unpkg.com/cytoscape@3.35.1/dist/cytoscape.min.js"
+          integrity="sha384-pT6fKPailJifTmIa6GL1xAvPlHg4V4qSyBkIqkm+5COPhcCegbxvDjXt81Pgm3uU"
+          crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --bg: #161616; --fg: #e6e6e6; --dim: #8a8a8a; --rule: #2a2a2a; --accent: #a78bfa;
+      --mono: 'JetBrains Mono', 'JetBrainsMono Nerd Font', 'SF Mono', 'Fira Code', ui-monospace, monospace;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: var(--bg); color: var(--fg); font-family: var(--mono); display: flex; flex-direction: column; height: 100vh; }
+    #header {
+      padding: 10px 20px; border-bottom: 1px solid var(--rule);
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0;
+    }
+    #header h1 { font-size: 18px; font-weight: 600; margin-right: 10px; }
+    .btn {
+      padding: 5px 10px; border: 1px solid #444; background: transparent; color: var(--fg);
+      cursor: pointer; font: 12px var(--mono);
+    }
+    .btn:hover { border-color: var(--fg); }
+    .btn.on { border-color: var(--accent); color: var(--accent); }
+    .sep { width: 1px; height: 22px; background: #333; margin: 0 4px; }
+    #wrap { position: relative; flex: 1; overflow: hidden; }
+    #cy { position: absolute; inset: 0; }
+    #status {
+      position: absolute; bottom: 12px; left: 16px; right: 16px; font-size: 12px; color: var(--dim);
+      pointer-events: none; z-index: 10;
+    }
+    #editor {
+      position: absolute; display: none; z-index: 20; background: var(--bg); color: var(--fg);
+      border: 1px solid var(--accent); font: 13px/1.4 var(--mono); text-align: center;
+      padding: 6px; resize: none; outline: none;
+    }
+    #file { display: none; }
+    #legend {
+      position: absolute; bottom: 44px; right: 16px; z-index: 10; font-size: 12px; line-height: 1.7;
+      color: var(--dim); background: var(--bg); border: 1px solid var(--rule); padding: 8px 12px;
+    }
+    #legend .icon { display: inline-block; width: 2em; }
+    #legend .hint { margin-top: 4px; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <div id="header">
+    <h1>roy architecture</h1>
+    <button class="btn" onclick="addNode('box')" title="B">+ box</button>
+    <button class="btn" onclick="addNode('note')" title="N">+ note</button>
+    <button class="btn" onclick="groupSelected()" title="G">group</button>
+    <button class="btn" onclick="ungroupSelected()" title="U">ungroup</button>
+    <button class="btn" id="connectBtn" onclick="toggleConnect()" title="C">connect</button>
+    <button class="btn" onclick="deleteSelected()" title="Delete">delete</button>
+    <button class="btn" onclick="undo()" title="Ctrl+Z">undo</button>
+    <div class="sep"></div>
+    <button class="btn" onclick="resetDiagram()">reset</button>
+    <button class="btn" onclick="cy.fit(null, 40)" title="F">fit</button>
+    <button class="btn" onclick="exportPng()">png</button>
+    <button class="btn" onclick="exportJson()">save json</button>
+    <button class="btn" onclick="document.getElementById('file').click()">load json</button>
+    <input type="file" id="file" accept="application/json">
+  </div>
+  <div id="wrap">
+    <div id="cy"></div>
+    <textarea id="editor" spellcheck="false"></textarea>
+    <div id="status"></div>
+    <div id="legend"></div>
+  </div>
+
+  <script>
+    // ── Diagram content ────────────────────────────────────────────────
+    // kind: box (solid square box) · note (free text) · group (dashed container) · joint (wire corner)
+    // classes on a box: hub (a heavier box for the one everything runs through); width: stretch it
+    // (a step that sits over a whole row of the things it feeds)
+    function box(id, label, x, y, parent, classes, width) { return { group: 'nodes', data: { id, label, kind: 'box', ...(parent && { parent }), ...(width && { width }) }, position: { x, y }, classes: classes || '' }; }
+    // a bar: a wide box that hangs over what it feeds; give its wires class drop
+    function bar(id, label, x, y, width) { return { group: 'nodes', data: { id, label, kind: 'box', width }, position: { x, y }, classes: 'hub' }; }
+    function note(id, label, x, y, parent) { return { group: 'nodes', data: { id, label, kind: 'note', ...(parent && { parent }) }, position: { x, y } }; }
+    // classes on a group: hub (a solid, heavier outline: a pipeline whose steps sit inside it)
+    function group(id, label, parent, classes) { return { group: 'nodes', data: { id, label, kind: 'group', ...(parent && { parent }) }, classes: classes || '' }; }
+    function joint(id, x, y)               { return { group: 'nodes', data: { id, label: '', kind: 'joint' }, position: { x, y } }; }
+    // classes: drop (falls straight out of a bar, right above its target) · into (falls straight into a
+    // bar, right below its source) · down (turns halfway) · fan (turns 40px below the source, so every wire of a fan-out
+    // shares one bus) · merge (turns 40px above the target) · right · up · straight · pair (two wires
+    // between the same boxes, one each way: gentle arcs side by side) · plain (no arrow) · dashed
+    // via: corner points [{x, y}, …] for a wire that routes around everything (a loop-back,
+    // a return rail); it bends there with rounded corners.
+    function wire(source, target, label, classes, via) {
+      return { group: 'edges', data: { id: `${source}->${target}`, source, target, label: label || '', ...(via && { via }) }, classes: classes || 'down' };
+    }
+
+    const ORIGINAL = [
+      // ── Who reaches Roy ──
+      group('engineer', "engineer's computer"),
+      box('claude',   'claude code\nown subscription',            -1170,   0, 'engineer'),
+      box('roymcp',   'roy-keys · roy-messages\nstdio mcp servers', -1300, 115, 'engineer'),
+      box('hooks',    'session hooks\nstatus to your slack',      -1040, 115, 'engineer'),
+      box('door',     'roy-bastion\nsession door',                -1170, 230, 'engineer'),
+      note('doornote', 'keys never leave roy:\n15-minute door tokens ──▶', -1295, 330),
+
+      group('devices', "user's devices"),
+      box('android',  'android app\ncompose',              -345,   0, 'devices'),
+      box('ios',      'ios app\ncompose + swift',          -115,   0, 'devices'),
+      box('desktop',  'desktop app\ncompose jvm',           115,   0, 'devices'),
+      box('webui',    'web app\napp.royagents.com',         345,   0, 'devices'),
+      box('phonebas', 'phone bastion\ncalendar, contacts', -345, 115, 'devices'),
+      box('deskbas',  'own bastion\nloopback, holds agents', 115, 115, 'devices'),
+      box('pages',    'agent app pages\n*.pages sandbox',   345, 115, 'devices'),
+
+      group('callers', 'outside callers'),
+      box('slack',     "slack\nuser's own app",        950,   0, 'callers'),
+      box('whatsapp',  'whatsapp\nvia zernio',        1160,   0, 'callers'),
+      box('ghactions', 'github actions\nci door, oidc', 950, 115, 'callers'),
+      box('callersrv', 'product server\ncaller door', 1160, 115, 'callers'),
+
+      // ── AWS, env next ──
+      group('aws', 'aws · next'),
+      box('alb',  'public alb\napi. relay. control. broker.', 0, 380, 'aws', 'hub', 320),
+      note('albnote', 'every bastion, hosted or own,\ncomes in at relay. control. broker.', -560, 470, 'aws'),
+      box('cdn',  'cloudfront + s3\napp. *.pages. *.view.',   480, 540, 'aws'),
+
+      group('harp', 'hostedarp', 'aws'),
+      box('keycloak',  'keycloak\nauth.royagents.com', -900, 700, 'harp'),
+      box('hostedarp', 'hostedarp\nharp.royagents.com',              -900, 830, 'harp'),
+
+      group('ecs', 'ecs fargate · 9 services', 'aws'),
+      box('operator',   "operator\napp's api :9000",          0,   700, 'ecs'),
+      box('admin',      'admin\nconsole api',                300,  700, 'ecs'),
+      box('invites',    'invites\ncodes, preferences',      -470,  830, 'ecs'),
+      box('granter',    'granter\nsign-up role',            -250,  830, 'ecs'),
+      box('cp',         "control plane\nusers' sites · arp",    0,  830, 'ecs', 'hub', 240),
+      note('cpnote',    '◀── every app call (/s/<site>) and agent call:\n    arp check, gate, call log · a process per user', 480, 830, 'ecs'),
+      box('supervisor', 'supervisor\nwakes, parks bastions', -420,  960, 'ecs'),
+      box('relay',      'relay\nholds calls, long-poll',      0,   960, 'ecs', 'hub', 260),
+      note('relaynote', "◀── bodies sealed to the bastion's key: relay\n    and control plane carry bytes they can't read", 480, 960, 'ecs'),
+      group('platform', 'platform bastions', 'ecs'),
+      box('gateway',    'gateway\nmodels · channels · ci',   820, 1130, 'platform'),
+      box('secrets',    'secrets part\norg keys',           1060, 1130, 'platform'),
+
+      group('data', 'data', 'aws'),
+      box('rds',     'postgres 18\nsix databases',       1390, 700, 'data'),
+      box('valkey',  'valkey\nshared state',             1650, 700, 'data'),
+      box('s3',      's3\nsealed state, copies',         1390, 830, 'data'),
+      box('kms',     'kms\nplatform + site keys',        1650, 830, 'data'),
+      box('sm',      'secrets manager\nroy/next/*',      1390, 960, 'data'),
+      box('dynamo',  'dynamodb\nkey notices',            1650, 960, 'data'),
+
+      box('push', 'fcm · apns\nsilent wake', -1250, 960),
+      note('pushnote', "wakes the android app's\nbastion; ios has none", -1250, 1050),
+
+      // ── Novita, outside AWS ──
+      group('novita', 'novita'),
+      box('hosted',  'hosted bastion\none per account',          0, 1360, 'novita'),
+      box('harness', 'harness session vm\nclaude code workhorse', -420, 1360, 'novita'),
+      group('inside', 'inside every bastion', 'novita'),
+      box('loop',      'agent loop\nmodel loop + sdk',     -250, 1490, 'inside'),
+      box('resources', 'resources\nfolders, queues, gmail',   0, 1490, 'inside'),
+      box('sandbox',   'sandbox\npython + ts jail',         250, 1490, 'inside'),
+      box('mcp',       'mcp servers\njailed',              -125, 1605, 'inside'),
+      box('browser',   'browser\nheadless chromium',        125, 1605, 'inside'),
+      note('bastionnote', '◀── no bastion takes an incoming connection:\n    each long-polls relay. through the alb', 640, 1560),
+
+      group('outside', 'outside'),
+      box('search', 'web search\nbrave, tavily',         560, 1400, 'outside'),
+      box('llm',    'model providers\nnovita, anthropic', 820, 1400, 'outside'),
+      box('cf',     'cloudflare\ntoken mint',           1100, 1400, 'outside'),
+      box('github', 'github\napp tokens',               1300, 1400, 'outside'),
+
+      // ── Deploy: a push to main, through deploy.yml, to next ──
+      group('deploy', 'deploy · github actions', null, 'hub'),
+      box('pushmain', 'push to main\ndeploy.yml',            -1800,    0, 'deploy'),
+      box('build',    'build images\narm64 → ghcr',          -1800,  115, 'deploy'),
+      box('waitci',   'WAIT FOR ALL\npush checks green',     -1800,  230, 'deploy'),
+      box('harpinfra','hostedarp + keycloak\nharp.sh infra',  -1800,  345, 'deploy'),
+      box('ecrcopy',  'copy to ecr\nby digest',              -1800,  460, 'deploy'),
+      box('plan',     'terraform plan\nenvs/next',           -1800,  575, 'deploy'),
+      box('plangate', 'PLAN GATE\ngate.py judges it',        -1800,  690, 'deploy'),
+      box('apply',    'apply\nthe saved plan',               -1800,  805, 'deploy'),
+      box('oneshots', 'one-shots\nrealm, db, bootstrap',     -1800,  920, 'deploy'),
+      box('roll',     'roll ecs\nnewest revisions',          -1800, 1035, 'deploy'),
+      box('smoke',    'smoke\ntls floor, routes',            -1800, 1150, 'deploy'),
+      note('newest',  'a newer commit\'s deploy\nstops this one ──▶', -2140, 230),
+      note('byhand',  'four roots go by hand: bootstrap,\naccount, rotation, secrets ──▶', -2200, 805),
+      note('webnote', 'webapp/ ships apart: webapp.yml\npublishes it to s3 + cloudfront', -1800, 1270),
+
+      // wires: who reaches roy
+      wire('claude', 'roymcp', 'stdio', 'fan'),
+      wire('claude', 'hooks', 'hooks', 'fan'),
+      wire('roymcp', 'door', '', 'merge'),
+      wire('hooks', 'door', '', 'merge'),
+      wire('android', 'phonebas'),
+      wire('desktop', 'deskbas', 'spawns'),
+      wire('webui', 'pages', 'frame'),
+      wire('devices', 'keycloak', 'sign in · pkce', 'fan'),
+      wire('devices', 'alb', 'https · polls', 'fan'),
+      wire('devices', 'cdn', 'loads web app', 'fan'),
+      wire('door', 'alb', 'signed links', '', [{ x: -1170, y: 380 }]),
+      wire('callers', 'alb', 'webhooks · ci jobs', 'merge'),
+
+      // the front door and the request path
+      wire('alb', 'operator', 'api. /*', 'fan'),
+      wire('alb', 'admin', '/api/admin', 'fan'),
+      wire('alb', 'gateway', '/slack /whatsapp /ci', 'fan'),
+      wire('operator', 'cp'),
+      wire('operator', 'invites', 'redeem', 'fan'),
+      wire('operator', 'granter', 'grant', 'fan'),
+      wire('harp', 'ecs', 'tokens · identities', 'right dashed plain'),
+      wire('cp', 'relay', 'signed calls'),
+      wire('relay', 'supervisor', 'wake', 'straight'),
+      wire('relay', 'hosted', 'held calls', 'merge'),
+      wire('relay', 'platform', 'held calls'),
+      wire('supervisor', 'hosted', 'start · park', 'merge'),
+      wire('supervisor', 'harness', 'harness vms'),
+      wire('supervisor', 'push', '', 'straight'),
+      wire('hosted', 'inside', 'runs'),
+      wire('hosted', 'cp', 'agent calls', '', [{ x: 240, y: 1360 }, { x: 240, y: 830 }]),
+      wire('ecs', 'data', 'sql · store · keys', 'right'),
+      wire('gateway', 'search'),
+      wire('gateway', 'llm', 'inference'),
+      wire('secrets', 'cf'),
+      wire('secrets', 'github'),
+
+      // the deploy
+      wire('pushmain', 'build'),
+      wire('build', 'waitci'),
+      wire('waitci', 'harpinfra', 'all PASS'),
+      wire('harpinfra', 'ecrcopy'),
+      wire('ecrcopy', 'plan'),
+      wire('plan', 'plangate'),
+      wire('plangate', 'apply', 'PASS'),
+      wire('apply', 'oneshots'),
+      wire('oneshots', 'roll'),
+      wire('roll', 'smoke'),
+      wire('deploy', 'aws', 'deploys', 'right'),
+    ];
+
+    // Which kind of thing each box is (see ROLES): its icon and text colour.
+    const ROLE_OF = {
+      app: ['android', 'ios', 'desktop', 'webui', 'pages'],
+      agentos: ['phonebas', 'deskbas', 'roymcp', 'hooks', 'door', 'operator', 'admin', 'invites', 'granter', 'cp',
+                'supervisor', 'relay', 'gateway', 'secrets', 'hosted', 'resources', 'sandbox', 'mcp', 'browser'],
+      agent: ['claude', 'harness', 'loop'],
+      infra: ['alb', 'cdn', 'keycloak', 'hostedarp', 'rds', 'valkey', 's3', 'kms', 'sm', 'dynamo'],
+      outside: ['slack', 'whatsapp', 'callersrv', 'push', 'search', 'llm', 'cf', 'github'],
+      git: ['ghactions', 'pushmain'],
+      gate: ['waitci', 'plangate'],
+      step: ['build', 'ecrcopy', 'harpinfra', 'plan', 'oneshots'],
+      ship: ['apply', 'roll'],
+      test: ['smoke'],
+    };
+
+    // ── Look ────────────────────────────────────────────────────────────
+    const BG = '#161616', FG = '#e6e6e6', LINE = '#cfcfcf', ACCENT = '#f472b6';
+
+    // Kinds of box: an icon before the label and a text colour. A box's kind is one of its
+    // classes; ROLE_OF (with the content above) says which box is which.
+    const ROLES = {
+      agent:   { icon: '🤖', color: '#c4b5fd', name: 'agent' },
+      agentos: { icon: '🧠', color: '#e9d5ff', name: 'agent operating system' },
+      test:    { icon: '✅', color: '#7dd3fc', name: 'test or check' },
+      infra:   { icon: '🖥️', color: '#86efac', name: 'infrastructure' },
+      step:    { icon: '⚙️', color: '#e6e6e6', name: 'pipeline step' },
+      gate:    { icon: '🚦', color: '#fcd34d', name: 'gate' },
+      git:     { icon: '🔀', color: '#94a3b8', name: 'code and git' },
+      ship:    { icon: '🚀', color: '#fdba74', name: 'deploy' },
+      plan:    { icon: '📋', color: '#5eead4', name: 'project manager' },
+      app:     { icon: '📱', color: '#bef264', name: 'user app or device' },
+      outside: { icon: '🌐', color: '#fca5a5', name: 'outside service' },
+    };
+    const ROLE_NAMES = Object.keys(ROLES);
+    function roleOf(n) { return ROLE_NAMES.find(r => n.hasClass(r)) || null; }
+    function shown(n) {
+      const r = n.data('kind') === 'box' && roleOf(n);
+      return r ? ROLES[r].icon + ' ' + n.data('label') : n.data('label');
+    }
+    function withRoles(els) {
+      const of = {};
+      for (const [r, ids] of Object.entries(ROLE_OF)) for (const id of ids) of[id] = r;
+      return els.map(e => of[e.data.id] ? { ...e, classes: ((e.classes || '') + ' ' + of[e.data.id]).trim() } : e);
+    }
+    // Canvas text needs a font the machine has: no quotes, first match wins.
+    const MONO = 'JetBrains Mono, JetBrainsMono Nerd Font, SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace';
+    const CHAR_W = 7.9, LINE_H = 18;
+
+    function sizeOf(label, kind, width) {
+      const lines = String(label || ' ').split('\n');
+      // an emoji is about two characters wide
+      const longest = Math.max(...lines.map(l => [...l.replace(/\p{Extended_Pictographic}\uFE0F?/gu, 'xx')].length));
+      if (kind === 'note') return { w: Math.max(30, longest * CHAR_W + 8), h: lines.length * LINE_H + 6 };
+      if (width) return { w: width, h: lines.length * LINE_H + 22 };
+      return { w: Math.max(120, longest * CHAR_W + 34), h: lines.length * LINE_H + 22 };
+    }
+    function fitSize(n) {
+      if (n.data('kind') === 'box' || n.data('kind') === 'note') {
+        const { w, h } = sizeOf(shown(n), n.data('kind'), n.data('width'));
+        n.data({ w, h });
+      }
+    }
+
+    const cy = cytoscape({
+      container: document.getElementById('cy'),
+      style: [
+        { selector: 'node', style: {
+            'label': shown, 'font-family': MONO, 'font-size': 13, 'color': FG,
+            'text-wrap': 'wrap', 'text-valign': 'center', 'text-halign': 'center', 'line-height': 1.35,
+            'shape': 'rectangle', 'background-color': BG, 'border-width': 1.5, 'border-color': LINE,
+            'width': 'data(w)', 'height': 'data(h)',
+        } },
+        { selector: 'node[kind="note"]', style: {
+            'border-width': 0, 'background-opacity': 0, 'color': '#c8c8c8', 'text-justification': 'left',
+        } },
+        { selector: 'node[kind="group"]', style: {
+            'width': 180, 'height': 70, 'background-opacity': 0, 'border-style': 'dashed', 'border-width': 1,
+            'border-color': '#6b6b6b', 'padding': '22px', 'text-valign': 'top', 'text-halign': 'center',
+            'text-margin-y': -6, 'color': '#9a9a9a', 'font-size': 12,
+        } },
+        { selector: 'node[kind="group"][lx]', style: { 'text-margin-x': 'data(lx)' } },
+        { selector: 'node.hub', style: { 'border-width': 3, 'font-size': 15, 'font-weight': 'bold' } },
+        { selector: 'node[kind="group"].hub', style: {
+            'border-style': 'solid', 'border-width': 2, 'border-color': LINE, 'color': FG, 'font-size': 13, 'padding': '14px',
+        } },
+        { selector: 'node[kind="joint"]', style: {
+            'width': 5, 'height': 5, 'background-color': LINE, 'border-width': 0, 'label': '',
+        } },
+        { selector: 'edge', style: {
+            'width': 1.3, 'line-color': LINE, 'target-arrow-color': LINE, 'target-arrow-shape': 'triangle',
+            'arrow-scale': 0.8, 'curve-style': 'round-taxi', 'taxi-radius': 18, 'taxi-direction': 'auto', 'taxi-turn': '50%',
+            'label': 'data(label)', 'font-family': MONO, 'font-size': 12, 'color': FG,
+            'text-background-color': BG, 'text-background-opacity': 1, 'text-background-padding': '3px',
+        } },
+        { selector: 'edge.down',     style: { 'taxi-direction': 'downward' } },
+        { selector: 'edge.fan',      style: { 'taxi-direction': 'downward', 'taxi-turn': '40px' } },
+        { selector: 'edge.merge',    style: { 'taxi-direction': 'downward', 'taxi-turn': '-40px' } },
+        { selector: 'edge.right',    style: { 'taxi-direction': 'rightward' } },
+        { selector: 'edge.up',       style: { 'taxi-direction': 'upward' } },
+        { selector: 'edge.straight', style: { 'curve-style': 'straight' } },
+        { selector: 'edge.pair',     style: { 'curve-style': 'bezier', 'control-point-step-size': 46 } },
+        { selector: 'edge.plain',    style: { 'target-arrow-shape': 'none' } },
+        { selector: 'edge.dashed',   style: { 'line-style': 'dashed' } },
+        { selector: 'edge[sw]', style: {
+            'curve-style': 'round-segments', 'edge-distances': 'node-position', 'segment-radius': 18,
+            'segment-weights': 'data(sw)', 'segment-distances': 'data(sd)',
+        } },
+        { selector: 'edge[sep][tep]', style: { 'curve-style': 'straight', 'source-endpoint': 'data(sep)', 'target-endpoint': 'data(tep)' } },
+        ...Object.entries(ROLES).map(([r, v]) => ({ selector: `node.${r}`, style: { 'color': v.color } })),
+        { selector: 'node:selected', style: { 'border-color': ACCENT, 'border-width': 2.5 } },
+        { selector: 'node[kind="note"]:selected', style: { 'color': ACCENT } },
+        { selector: 'node[kind="joint"]:selected', style: { 'background-color': ACCENT } },
+        { selector: 'edge:selected', style: { 'line-color': ACCENT, 'target-arrow-color': ACCENT, 'color': ACCENT } },
+        { selector: '.drop-target',  style: { 'border-color': ACCENT, 'border-style': 'solid', 'border-width': 2 } },
+        { selector: '.connect-src',  style: { 'border-color': ACCENT, 'border-width': 3 } },
+      ],
+      layout: { name: 'preset' },
+      minZoom: 0.2,
+      maxZoom: 3,
+      boxSelectionEnabled: true,
+    });
+
+    // ── State: load, save, undo ─────────────────────────────────────────
+    const STORE = 'wire-diagram:' + location.pathname;
+    const undoStack = [];
+
+    function serialize() {
+      return cy.elements().map(e => {
+        const j = { group: e.group(), data: { ...e.data() }, classes: e.classes().join(' ') };
+        delete j.data.w; delete j.data.h; delete j.data.sw; delete j.data.sd; delete j.data.sep; delete j.data.tep;
+        if (e.isNode() && !e.isParent()) j.position = { ...e.position() };
+        return j;
+      });
+    }
+    function depth(el, byId) {
+      let d = 0, p = el.data.parent;
+      while (p && byId[p]) { d++; p = byId[p].data.parent; }
+      return d;
+    }
+    function load(els) {
+      const byId = Object.fromEntries(els.filter(e => e.group === 'nodes').map(e => [e.data.id, e]));
+      const nodes = els.filter(e => e.group === 'nodes').sort((a, b) => depth(a, byId) - depth(b, byId));
+      const edges = els.filter(e => e.group === 'edges');
+      cy.elements().remove();
+      cy.add(JSON.parse(JSON.stringify([...nodes, ...edges])));
+      cy.nodes().forEach(fitSize);
+      cy.edges('[via], .drop, .into').forEach(routeVia);
+      placeGroupLabels();
+      drawLegend();
+    }
+    // The legend lists the kinds this diagram uses.
+    function drawLegend() {
+      const used = ROLE_NAMES.filter(r => cy.nodes('.' + r).length);
+      document.getElementById('legend').innerHTML = used.map(r =>
+        `<div><span class="icon" style="color:${ROLES[r].color}">${ROLES[r].icon}</span>${ROLES[r].name}</div>`).join('')
+        + '<div class="hint">R: change a box\'s kind</div>';
+    }
+    // R cycles the selected boxes through the kinds, then back to none.
+    function cycleRole() {
+      const sel = cy.nodes(':selected[kind="box"]');
+      if (!sel.length) return flash('select a box first');
+      checkpoint();
+      sel.forEach(n => {
+        const cur = roleOf(n), next = ROLE_NAMES[cur ? ROLE_NAMES.indexOf(cur) + 1 : 0];
+        if (cur) n.removeClass(cur);
+        if (next) n.addClass(next);
+        fitSize(n);
+        flash(next ? 'kind: ' + ROLES[next].name : 'kind: none');
+      });
+      drawLegend(); save();
+    }
+    // Cytoscape places segment corners relative to the line between the two ends,
+    // so convert the absolute via points whenever an end moves.
+    function routeVia(e) {
+      const s = e.source().position(), t = e.target().position();
+      // A bar's wires attach to its edge straight above (or below) the box at the other end.
+      if (e.hasClass('drop') || e.hasClass('into')) {
+        const b = e.hasClass('drop') ? e.source() : e.target(), o = e.hasClass('drop') ? t : s;
+        const drop = e.hasClass('drop'), other = drop ? e.target() : e.source();
+        const bb = b.boundingBox({ includeLabels: false }), c = b.position();
+        const ob = other.boundingBox({ includeLabels: false }), oc = other.position();
+        const x = Math.max(bb.x1 + 4, Math.min(bb.x2 - 4, o.x));
+        const atBar = `${x - c.x}px ${(drop ? bb.y2 : bb.y1) - c.y}px`;
+        const atOther = `${x - oc.x}px ${(drop ? ob.y1 : ob.y2) - oc.y}px`;
+        e.data({ sep: drop ? atBar : atOther, tep: drop ? atOther : atBar });
+        return;
+      }
+      const dx = t.x - s.x, dy = t.y - s.y, len2 = dx * dx + dy * dy || 1, len = Math.sqrt(len2);
+      const w = [], d = [];
+      for (const p of e.data('via')) {
+        const px = p.x - s.x, py = p.y - s.y;
+        w.push(((px * dx + py * dy) / len2).toFixed(4));
+        d.push(((dx * py - dy * px) / len).toFixed(1));
+      }
+      e.data({ sw: w.join(' '), sd: d.join(' ') });
+    }
+    cy.on('position', 'node', e => e.target.connectedEdges('[via], .drop, .into').forEach(routeVia));
+    // Group titles sit top-left, clear of the wire that enters at the top centre.
+    function placeGroupLabels() {
+      cy.nodes('[kind="group"]').forEach(g => {
+        const w = g.boundingBox({ includeLabels: false }).w;
+        const lw = [...String(g.data('label'))].length * 7.2;
+        g.data('lx', Math.min(0, -w / 2 + lw / 2 + 2));
+      });
+    }
+    cy.on('add remove move position', () => requestAnimationFrame(placeGroupLabels));
+    // Saved edits remember which ORIGINAL they were made on. When the diagram itself is
+    // updated, the new one shows and the old edits wait one Ctrl+Z away.
+    const BASE = [...JSON.stringify([ORIGINAL, ROLE_OF])].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7).toString(36);
+    function save() { try { localStorage.setItem(STORE, JSON.stringify({ base: BASE, elements: serialize() })); } catch (_) {} }
+    function checkpoint() { undoStack.push(JSON.stringify(serialize())); if (undoStack.length > 100) undoStack.shift(); }
+    function undo() {
+      if (!undoStack.length) return flash('nothing to undo');
+      load(JSON.parse(undoStack.pop())); save(); flash('undone');
+    }
+    function resetDiagram() { checkpoint(); load(withRoles(ORIGINAL)); save(); cy.fit(null, 40); flash('reset to the original · undo brings your version back'); }
+
+    // ── Status line ─────────────────────────────────────────────────────
+    const HELP = 'drag to move · drop into a box to put it in · drag out to take it out · double-click: edit or new box · shift-drag: select many · G group · U ungroup · C connect · R kind · Del delete · Ctrl+Z undo';
+    let flashTimer;
+    function status(text) { document.getElementById('status').textContent = text; }
+    function flash(text, ms) { status(text); clearTimeout(flashTimer); flashTimer = setTimeout(() => status(connecting ? CONNECT_HELP : HELP), ms || 2500); }
+
+    // ── Adding things ──────────────────────────────────────────────────
+    function uid(kind) { return kind + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+    function centre() { const e = cy.extent(); return { x: (e.x1 + e.x2) / 2, y: (e.y1 + e.y2) / 2 }; }
+
+    function addNode(kind, pos) {
+      checkpoint();
+      pos = pos || centre();
+      const label = kind === 'note' ? 'note' : 'new box';
+      const g = groupAt(pos, cy.collection());
+      const n = cy.add({ group: 'nodes', data: { id: uid(kind), label, kind, ...(g && { parent: g.id() }) }, position: pos });
+      fitSize(n); save();
+      cy.$(':selected').unselect(); n.select();
+      edit(n);
+    }
+
+    function topSelected() {
+      const sel = cy.nodes(':selected').filter(n => n.data('kind') !== 'joint');
+      return sel.filter(n => !n.ancestors().some(a => a.selected()));
+    }
+
+    function groupSelected() {
+      const sel = topSelected();
+      checkpoint();
+      if (!sel.length) {
+        const g = cy.add({ group: 'nodes', data: { id: uid('group'), label: 'group', kind: 'group' }, position: centre() });
+        save(); edit(g); return;
+      }
+      const parents = new Set(sel.map(n => n.data('parent') || ''));
+      const parent = parents.size === 1 ? [...parents][0] : '';
+      const id = uid('group');
+      cy.add({ group: 'nodes', data: { id, label: 'group', kind: 'group', ...(parent && { parent }) } });
+      sel.move({ parent: id });
+      makeRoom(cy.getElementById(id));
+      save();
+      edit(cy.getElementById(id));
+    }
+
+    // A new group gains padding and a title, so push its neighbours apart:
+    // everything above moves up and everything below moves down, keeping rows aligned.
+    function makeRoom(g) {
+      const GAP = 14, bb = g.boundingBox({ includeLabels: true }), mid = (bb.y1 + bb.y2) / 2;
+      const sibs = (g.parent().length ? g.parent().children() : cy.nodes().orphans()).difference(g);
+      let up = 0, down = 0;
+      sibs.forEach(s => {
+        const b = s.boundingBox({ includeLabels: true });
+        if (b.x2 < bb.x1 || b.x1 > bb.x2) return;
+        if ((b.y1 + b.y2) / 2 < mid) up = Math.max(up, b.y2 + GAP - bb.y1);
+        else down = Math.max(down, bb.y2 + GAP - b.y1);
+      });
+      sibs.forEach(s => {
+        const b = s.boundingBox({ includeLabels: true });
+        const dy = (b.y1 + b.y2) / 2 < mid ? -up : down;
+        if (dy) s.union(s.descendants()).filter(n => !n.isParent()).shift({ x: 0, y: dy });
+      });
+    }
+
+    function ungroupSelected() {
+      const groups = cy.nodes(':selected').filter(n => n.data('kind') === 'group');
+      if (!groups.length) return flash('select a group first');
+      checkpoint();
+      groups.forEach(g => {
+        g.children().move({ parent: g.data('parent') || null });
+        cy.getElementById(g.id()).remove();
+      });
+      save();
+    }
+
+    function deleteSelected() {
+      const sel = cy.$(':selected');
+      if (!sel.length) return;
+      checkpoint(); sel.remove(); save();
+    }
+
+    // ── Connect mode ───────────────────────────────────────────────────
+    const CONNECT_HELP = 'connect: click the source, then the target · Esc to stop';
+    let connecting = false, source = null;
+    function toggleConnect(on) {
+      connecting = on === undefined ? !connecting : on;
+      if (source) source.removeClass('connect-src');
+      source = null;
+      document.getElementById('connectBtn').classList.toggle('on', connecting);
+      status(connecting ? CONNECT_HELP : HELP);
+    }
+    cy.on('tap', 'node', e => {
+      if (!connecting) return;
+      const n = e.target;
+      if (!source) { source = n; n.addClass('connect-src'); return; }
+      if (n.id() !== source.id()) {
+        checkpoint();
+        cy.add({ group: 'edges', data: { id: uid('wire'), source: source.id(), target: n.id(), label: '' }, classes: '' });
+        save();
+      }
+      toggleConnect(false);
+    });
+
+    // ── Drag into and out of groups ────────────────────────────────────
+    // Group bounds are measured when the drag starts, so a group stretching
+    // to follow its child doesn't stop the child from leaving.
+    let dragBoxes = {}, preDrag = null, dragMoved = false;
+    function groupAt(p, skip) {
+      const list = Object.keys(dragBoxes).length && skip.length
+        ? dragBoxes[skip[0].id()] || []
+        : cy.nodes('[kind="group"]').difference(skip).map(g => ({ g, bb: g.boundingBox({ includeLabels: false }) }));
+      let best = null, area = Infinity;
+      for (const { g, bb } of list) {
+        if (p.x > bb.x1 && p.x < bb.x2 && p.y > bb.y1 && p.y < bb.y2 && bb.w * bb.h < area) { best = g; area = bb.w * bb.h; }
+      }
+      return best;
+    }
+    cy.on('grab', 'node', e => {
+      const n = e.target;
+      if (!preDrag) { preDrag = JSON.stringify(serialize()); dragMoved = false; }
+      const skip = n.union(n.descendants());
+      dragBoxes[n.id()] = cy.nodes('[kind="group"]').difference(skip)
+        .map(g => ({ g, bb: g.boundingBox({ includeLabels: false }) }));
+    });
+    cy.on('drag', 'node', e => {
+      dragMoved = true;
+      if (e.target.data('kind') === 'joint') return;
+      cy.nodes('.drop-target').removeClass('drop-target');
+      const g = groupAt(e.target.position(), e.target);
+      if (g) g.addClass('drop-target');
+      const cur = e.target.parent();
+      if (g && (!cur.length || g.id() !== cur.id())) status(`drop to put it in "${g.data('label')}"`);
+      else if (!g && cur.length) status(`drop to take it out of "${cur.data('label')}"`);
+      else status(HELP);
+    });
+    cy.on('free', 'node', e => {
+      const n = e.target;
+      cy.nodes('.drop-target').removeClass('drop-target');
+      if (dragMoved && n.data('kind') !== 'joint') {
+        const g = groupAt(n.position(), n);
+        const cur = n.data('parent') || null, next = g ? g.id() : null;
+        if (cur !== next) n.move({ parent: next });
+      }
+      delete dragBoxes[n.id()];
+      if (!Object.keys(dragBoxes).length) {
+        if (dragMoved && preDrag) { undoStack.push(preDrag); save(); }
+        preDrag = null; dragMoved = false;
+        status(connecting ? CONNECT_HELP : HELP);
+      }
+    });
+
+    // ── Editing labels ─────────────────────────────────────────────────
+    const editor = document.getElementById('editor');
+    let editing = null;
+    function edit(ele) {
+      editing = ele;
+      let x, y, w, h;
+      if (ele.isNode()) {
+        const bb = ele.renderedBoundingBox({ includeLabels: false });
+        if (ele.data('kind') === 'group') { x = bb.x1; y = bb.y1 - 34; w = Math.max(bb.w, 220); h = 30; }
+        else { x = bb.x1; y = bb.y1; w = Math.max(bb.w, 160); h = Math.max(bb.h, 46); }
+      } else {
+        const m = ele.renderedMidpoint();
+        w = 180; h = 34; x = m.x - w / 2; y = m.y - h / 2;
+      }
+      Object.assign(editor.style, { display: 'block', left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+      editor.value = ele.data('label') || '';
+      editor.focus(); editor.select();
+    }
+    function closeEditor(commit) {
+      if (!editing) return;
+      const ele = editing; editing = null;
+      editor.style.display = 'none';
+      editor.blur();
+      if (commit && editor.value !== (ele.data('label') || '')) {
+        checkpoint();
+        ele.data('label', editor.value);
+        if (ele.isNode()) fitSize(ele);
+        placeGroupLabels();
+        save();
+      }
+    }
+    editor.addEventListener('keydown', ev => {
+      if (!editing) return;
+      ev.stopPropagation();
+      if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); closeEditor(true); }
+      if (ev.key === 'Escape') closeEditor(false);
+    });
+    editor.addEventListener('blur', () => closeEditor(true));
+
+    cy.on('dbltap', e => {
+      if (connecting) return;
+      if (e.target === cy) return addNode('box', e.position);
+      if (e.target.isNode() && e.target.data('kind') === 'joint') return;
+      edit(e.target);
+    });
+    cy.on('pan zoom', () => closeEditor(true));
+
+    // ── Keyboard ───────────────────────────────────────────────────────
+    document.addEventListener('keydown', ev => {
+      if (editing) return;
+      const k = ev.key.toLowerCase();
+      if ((ev.ctrlKey || ev.metaKey) && k === 'z') { ev.preventDefault(); return undo(); }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const keys = {
+        delete: deleteSelected, backspace: deleteSelected,
+        g: groupSelected, u: ungroupSelected, c: () => toggleConnect(),
+        b: () => addNode('box'), n: () => addNode('note'), f: () => cy.fit(null, 40), r: cycleRole,
+        escape: () => { toggleConnect(false); cy.$(':selected').unselect(); },
+      };
+      if (keys[k]) { ev.preventDefault(); keys[k](); }  // keep the key out of a label editor it opens
+    });
+
+    // ── Export / import ────────────────────────────────────────────────
+    // Opened as a file, a plain link downloads. Published as a claude.ai artifact, the page may not
+    // start downloads itself, so it asks the viewer through the downloads capability.
+    let saver = null;
+    if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { saver = d; }).catch(() => {});
+    async function download(blob, name) {
+      if (window.claude) {
+        if (!saver) return flash('saving files is not available in this view');
+        try { await saver.save({ filename: name, data: blob }); flash('saved ' + name); }
+        catch (err) { flash('not saved: ' + (err && err.message || err)); }
+        return;
+      }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    }
+    function slug() { return document.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+    function exportPng() { download(cy.png({ full: true, scale: 2, bg: BG, output: 'blob' }), slug() + '.png'); }
+    function exportJson() {
+      download(new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' }), slug() + '.json');
+    }
+    document.getElementById('file').addEventListener('change', async ev => {
+      const f = ev.target.files[0]; if (!f) return;
+      try { const els = JSON.parse(await f.text()); checkpoint(); load(els); save(); cy.fit(null, 40); flash('loaded ' + f.name); }
+      catch (err) { flash('could not read ' + f.name + ': ' + err.message); }
+      ev.target.value = '';
+    });
+
+    // ── Start ──────────────────────────────────────────────────────────
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(STORE)); } catch (_) {}
+    const savedEls = saved && (Array.isArray(saved) ? saved : saved.elements);
+    if (savedEls && savedEls.length && saved.base === BASE) {
+      load(savedEls); status(HELP);
+    } else {
+      load(withRoles(ORIGINAL)); status(HELP);
+      if (savedEls && savedEls.length) {
+        undoStack.push(JSON.stringify(savedEls));
+        flash('this diagram was updated since you last edited it · Ctrl+Z brings your edits back', 10000);
+      }
+    }
+    cy.fit(null, 40);
+  </script>
+  <!-- GoatCounter view count (rollins.goatcounter.com). Pinned count.v5.js: the integrity hash makes the browser refuse it if the file ever changes. No cookies. -->
+  <script data-goatcounter="https://rollins.goatcounter.com/count" async src="https://gc.zgo.at/count.v5.js" crossorigin="anonymous" integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ"></script>
+</body>
+</html>
